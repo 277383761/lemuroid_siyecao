@@ -8,8 +8,8 @@ plugins {
 
 android {
     defaultConfig {
-        versionCode = 248
-        versionName = "1.17.25" // Always remember to update Cores Tag!
+        versionCode = 249
+        versionName = "1.17.26" // Always remember to update Cores Tag!
         applicationId = "com.swordfish.lemuroid"
     }
 

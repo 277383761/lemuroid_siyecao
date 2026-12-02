@@ -6,7 +6,6 @@ import android.provider.DocumentsContract
 import android.widget.ImageView
 import coil.ImageLoader
 import coil.load
-import coil.util.CoilUtils
 import com.swordfish.lemuroid.common.drawable.TextDrawable
 import com.swordfish.lemuroid.common.graphics.ColorUtils
 import com.swordfish.lemuroid.lib.library.db.entity.Game
@@ -27,7 +26,7 @@ class CoverLoader(private val applicationContext: Context) {
         .crossfade(true)
         .okHttpClient {
             OkHttpClient.Builder()
-                .cache(CoilUtils.createDefaultCache(applicationContext))
+                .cache(CoverCache.httpCache(applicationContext))
                 .addNetworkInterceptor(ThrottleFailedThumbnailsInterceptor)
                 .build()
         }
@@ -38,20 +37,40 @@ class CoverLoader(private val applicationContext: Context) {
 
         val fallbackDrawable = getFallbackDrawable(game)
 
+        // Persistent cache first: a hit means no ROM folder walking and no network access, so
+        // covers no longer reload every time the emulator is opened.
+        CoverCache.find(applicationContext, game.fileUri)?.let { cachedCover ->
+            imageView.load(cachedCover, imageLoader) {
+                fallback(fallbackDrawable)
+                error(fallbackDrawable)
+            }
+            return
+        }
+
         // Prefer a local cover image placed next to the ROM file with the same base name
         // (e.g. kof97.zip -> kof97.jpg / kof97.png). Local covers always win over online art.
         val localCover = findLocalCoverData(applicationContext, game)
         if (localCover != null) {
             Timber.d("Using local cover $localCover for game ${game.fileName}")
             when (localCover) {
-                is File -> imageView.load(localCover, imageLoader) {
-                    fallback(fallbackDrawable)
-                    error(fallbackDrawable)
+                is File -> {
+                    imageView.load(localCover, imageLoader) {
+                        fallback(fallbackDrawable)
+                        error(fallbackDrawable)
+                    }
+                    CoverCache.storeFileAsync(applicationContext, game.fileUri, localCover)
                 }
 
-                is Uri -> imageView.load(localCover, imageLoader) {
-                    fallback(fallbackDrawable)
-                    error(fallbackDrawable)
+                is Uri -> {
+                    imageView.load(localCover, imageLoader) {
+                        fallback(fallbackDrawable)
+                        error(fallbackDrawable)
+                    }
+                    CoverCache.storeStreamAsync(applicationContext, game.fileUri) {
+                        runCatching {
+                            applicationContext.contentResolver.openInputStream(localCover)
+                        }.getOrNull()
+                    }
                 }
             }
             return
@@ -85,7 +104,9 @@ class CoverLoader(private val applicationContext: Context) {
 
             return when (uri.scheme) {
                 "content" -> runCatching { findLocalCoverFromSaf(context, uri, baseNames) }.getOrNull()
-                "smb", "ftp", "webdav" -> runCatching { findLocalCoverFromNetwork(context, uri, baseNames) }.getOrNull()
+                "smb", "ftp", "webdav" -> runCatching {
+                    findLocalCoverFromNetwork(context, game, uri, baseNames)
+                }.getOrNull()
                 else -> findLocalCoverFromFile(uri, baseNames)
             }
         }
@@ -211,6 +232,7 @@ class CoverLoader(private val applicationContext: Context) {
 
         private fun findLocalCoverFromNetwork(
             context: Context,
+            game: Game,
             uri: Uri,
             baseNames: List<String>
         ): File? {
@@ -221,48 +243,30 @@ class CoverLoader(private val applicationContext: Context) {
             val parentPath = remotePath.substringBeforeLast('/', "")
             if (parentPath.isEmpty()) return null
 
-            val coverCacheDir = File(context.cacheDir, NetworkStoragePreferences.NETWORK_COVERS_CACHE_DIR)
-                .apply { mkdirs() }
+            // The persistent cache survives restarts, so a cached network cover is returned
+            // immediately instead of listing the share again.
+            CoverCache.find(context, game.fileUri)?.let { return it }
 
-            // Fast local cache check (safe to run on the main thread).
-            val cachedCover = coverCacheDir.listFiles()
-                ?.firstOrNull { it.isFile && isCoverFile(it.name, baseNames) }
-            if (cachedCover != null) return cachedCover
-
-            // Covers taken from the 天马G media layout are cached under a per-game name, so
-            // the generic "same name as the ROM" check above cannot find them.
-            val cachePrefix = networkCoverCachePrefix(remotePath)
-            val cachedMediaCover = coverCacheDir.listFiles()
-                ?.firstOrNull { it.isFile && it.name.startsWith("$cachePrefix.") }
-            if (cachedMediaCover != null) return cachedMediaCover
-
-            // Not cached: trigger a background download and return null so the caller
-            // falls back to the online cover / placeholder. The next time this view is
-            // bound the cached cover will be found synchronously.
-            if (networkCoverInProgress.add(remotePath)) {
+            if (networkCoverInProgress.add(game.fileUri)) {
                 networkCoverScope.launch {
                     try {
-                        downloadNetworkCover(context, config, parentPath, baseNames, coverCacheDir, cachePrefix)
+                        downloadNetworkCover(context, game, config, parentPath, baseNames)
                     } catch (e: Exception) {
                         Timber.e(e, "Failed to download network cover for $remotePath")
                     } finally {
-                        networkCoverInProgress.remove(remotePath)
+                        networkCoverInProgress.remove(game.fileUri)
                     }
                 }
             }
             return null
         }
 
-        private fun networkCoverCachePrefix(remotePath: String) =
-            "net-" + Integer.toHexString(remotePath.hashCode())
-
         private fun downloadNetworkCover(
             context: Context,
+            game: Game,
             config: com.swordfish.lemuroid.lib.storage.network.NetworkStorageConfig,
             parentPath: String,
-            baseNames: List<String>,
-            coverCacheDir: File,
-            cachePrefix: String
+            baseNames: List<String>
         ) {
             val client = NetworkClientFactory.create(config)
             try {
@@ -272,10 +276,8 @@ class CoverLoader(private val applicationContext: Context) {
                     ?: PegasusMediaLayout.findRemoteCover(client, parentPath, baseNames)
                     ?: return
 
-                val extension = coverEntry.name.substringAfterLast('.', "jpg").lowercase()
-                val localCover = File(coverCacheDir, "$cachePrefix.$extension")
-                if (!localCover.exists()) {
-                    client.downloadFile(coverEntry.path, localCover)
+                CoverCache.store(context, game.fileUri) { target ->
+                    client.downloadFile(coverEntry.path, target)
                 }
             } finally {
                 runCatching { client.close() }

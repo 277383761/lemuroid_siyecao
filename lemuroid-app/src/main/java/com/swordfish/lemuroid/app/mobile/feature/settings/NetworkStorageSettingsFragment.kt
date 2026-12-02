@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import com.swordfish.lemuroid.R
+import com.swordfish.lemuroid.app.shared.covers.CoverCache
 import com.swordfish.lemuroid.app.shared.settings.NetworkRomSyncManager
 import com.swordfish.lemuroid.app.shared.settings.NetworkStorageSettingsUi
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
@@ -81,6 +82,7 @@ class NetworkStorageSettingsFragment : PreferenceFragmentCompat() {
 
     private fun handleClearCache() {
         NetworkStoragePreferences.clearCache(requireContext())
+        CoverCache.clear(requireContext())
         Toast.makeText(
             requireContext(),
             R.string.network_storage_cache_cleared,

@@ -11,6 +11,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import com.swordfish.lemuroid.R
+import com.swordfish.lemuroid.app.shared.covers.CoverCache
 import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
 import com.swordfish.lemuroid.app.shared.library.PendingOperationsMonitor
 import com.swordfish.lemuroid.app.shared.settings.AdvancedSettingsPreferences
@@ -265,6 +266,7 @@ class TVSettingsFragment : LeanbackPreferenceFragmentCompat() {
 
     private fun handleNetworkClearCache() {
         NetworkStoragePreferences.clearCache(requireContext())
+        CoverCache.clear(requireContext())
         Toast.makeText(
             requireContext(),
             R.string.network_storage_cache_cleared,

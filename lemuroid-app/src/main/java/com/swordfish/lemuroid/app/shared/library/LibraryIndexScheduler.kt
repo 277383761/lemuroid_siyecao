@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.swordfish.lemuroid.app.shared.covers.CoverCache
 
 object LibraryIndexScheduler {
     val CORE_UPDATE_WORK_ID: String = CoreUpdateWork::class.java.simpleName
     val LIBRARY_INDEX_WORK_ID: String = LibraryIndexWork::class.java.simpleName
 
     fun scheduleLibrarySync(applicationContext: Context) {
+        // Manual refresh only: drop cached covers so they are rebuilt from the ROM folders.
+        CoverCache.clear(applicationContext)
         WorkManager.getInstance(applicationContext)
             .beginUniqueWork(
                 LIBRARY_INDEX_WORK_ID,
